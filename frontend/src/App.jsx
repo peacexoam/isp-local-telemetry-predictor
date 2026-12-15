@@ -18,6 +18,9 @@ const TARGETS = [
 
 export default function App() {
   const [target, setTarget] = useState("sg_server");
+  const [networks, setNetworks] = useState([]);
+  const [activeNetwork, setActiveNetwork] = useState("");
+  const [selectedNetwork, setSelectedNetwork] = useState("active");
   const [data, setData] = useState({ latest: null, history: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -32,7 +35,8 @@ export default function App() {
     setTrainLoading(true);
     setTrainError(null);
     try {
-      const res = await fetch("http://127.0.0.1:8000/api/train", {
+      const networkParam = encodeURIComponent(selectedNetwork);
+      const res = await fetch(`http://127.0.0.1:8000/api/train?network=${networkParam}`, {
         method: "POST",
       });
       const json = await res.json();
@@ -66,9 +70,24 @@ export default function App() {
     }
   };
 
+  const fetchNetworks = useCallback(async () => {
+    try {
+      const res = await fetch("http://127.0.0.1:8000/api/networks");
+      if (!res.ok) return;
+      const json = await res.json();
+      setActiveNetwork(json.active_network || "");
+      setNetworks(json.networks || []);
+    } catch (err) {
+      console.error("Gagal mengambil daftar jaringan:", err);
+    }
+  }, []);
+
   const fetchMetrics = useCallback(async () => {
     try {
-      const res = await fetch(`http://127.0.0.1:8000/api/metrics?target=${target}&limit=40`);
+      const networkParam = encodeURIComponent(selectedNetwork);
+      const res = await fetch(
+        `http://127.0.0.1:8000/api/metrics?target=${target}&limit=40&network=${networkParam}`
+      );
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
@@ -81,6 +100,9 @@ export default function App() {
         }),
       }));
       setData({ latest: json.latest, history: formattedHistory });
+      if (json.network_name && selectedNetwork === "active") {
+        setActiveNetwork(json.network_name);
+      }
       setError(null);
     } catch (err) {
       console.error("Gagal mengambil data API:", err);
@@ -88,7 +110,11 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [target]);
+  }, [target, selectedNetwork]);
+
+  useEffect(() => {
+    fetchNetworks();
+  }, [fetchNetworks]);
 
   useEffect(() => {
     fetchMetrics();
@@ -98,6 +124,8 @@ export default function App() {
 
   const latest = data.latest;
   const activeTargetLabel = TARGETS.find((item) => item.id === target)?.label ?? target;
+  const displayedNetwork =
+    selectedNetwork === "active" ? activeNetwork || "Jaringan Aktif" : selectedNetwork;
   const riskText = latest?.predicted_risk ?? "";
   const isHighRisk = riskText.includes("HIGH") || riskText.includes("RAWAN");
   const isModerateRisk = riskText.includes("MODERATE");
@@ -125,10 +153,38 @@ export default function App() {
             </h1>
             <p className="text-sm text-slate-300 mt-1">
               Pemantauan kualitas rute jaringan dan deteksi dini micro-outage
+              {activeNetwork ? ` (Jaringan aktif: ${activeNetwork})` : ""}
             </p>
           </div>
 
-          <nav aria-label="Pilih target pemantauan" className="flex flex-wrap items-center gap-2 bg-slate-900 p-1.5 rounded-lg border border-slate-800">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <label htmlFor="network-select" className="text-xs text-slate-400">
+                Profil:
+              </label>
+              <select
+                id="network-select"
+                value={selectedNetwork}
+                onChange={(e) => {
+                  setLoading(true);
+                  setTrainResult(null);
+                  setTrainError(null);
+                  setSelectedNetwork(e.target.value);
+                }}
+                className="min-h-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-slate-100"
+              >
+                <option value="active">
+                  {activeNetwork ? `Otomatis (${activeNetwork})` : "Jaringan Aktif"}
+                </option>
+                {networks.map((net) => (
+                  <option key={net} value={net}>
+                    {net}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <nav aria-label="Pilih target pemantauan" className="flex flex-wrap items-center gap-2 bg-slate-900 p-1.5 rounded-lg border border-slate-800">
             {TARGETS.map((item) => {
               const isActive = target === item.id;
               return (
@@ -154,7 +210,8 @@ export default function App() {
                 </button>
               );
             })}
-          </nav>
+            </nav>
+          </div>
         </header>
 
         <main className="space-y-6">
@@ -429,7 +486,8 @@ export default function App() {
                   <span>Pelatihan Model Prediksi ML</span>
                 </h2>
                 <p className="text-sm text-slate-400 mt-1">
-                  Latih ulang model RandomForest menggunakan seluruh data terbaru di database telemetri.
+                  Latih ulang model RandomForest khusus untuk profil jaringan{" "}
+                  <span className="text-slate-200 font-medium">{displayedNetwork}</span>.
                 </p>
               </div>
               <button

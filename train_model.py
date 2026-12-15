@@ -1,12 +1,18 @@
+import argparse
 from datetime import datetime
+import os
 import sqlite3
 import joblib
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import classification_report
+from network_profile import (
+    ensure_telemetry_schema,
+    get_current_network_name,
+    get_model_path,
+)
 
 DB_PATH = "network_telemetry.db"
-MODEL_PATH = "isp_degradation_model.pkl"
 FEATURE_COLS = [
     "hour",
     "day_of_week",
@@ -19,18 +25,33 @@ FEATURE_COLS = [
 ]
 
 
-def build_dataset(db_path: str = DB_PATH) -> pd.DataFrame:
-    """Bangun fitur rolling dan label target objektif 1 menit ke depan."""
+def build_dataset(db_path: str = DB_PATH, network_name: str | None = None) -> pd.DataFrame:
+    """Bangun fitur rolling dan label target objektif 1 menit ke depan per jaringan."""
     conn = sqlite3.connect(db_path)
-    df = pd.read_sql_query(
-        """
-        SELECT id, timestamp, hour, day_of_week, target,
-               avg_ping_ms, jitter_ms, packet_loss_pct
-        FROM telemetry
-        ORDER BY target, id ASC
-        """,
-        conn,
-    )
+    ensure_telemetry_schema(conn)
+
+    if network_name and network_name != "all":
+        df = pd.read_sql_query(
+            """
+            SELECT id, timestamp, hour, day_of_week, target, network_name,
+                   avg_ping_ms, jitter_ms, packet_loss_pct
+            FROM telemetry
+            WHERE network_name = ?
+            ORDER BY target, id ASC
+            """,
+            conn,
+            params=(network_name,),
+        )
+    else:
+        df = pd.read_sql_query(
+            """
+            SELECT id, timestamp, hour, day_of_week, target, network_name,
+                   avg_ping_ms, jitter_ms, packet_loss_pct
+            FROM telemetry
+            ORDER BY target, id ASC
+            """,
+            conn,
+        )
     conn.close()
 
     if df.empty:
@@ -65,19 +86,37 @@ def build_dataset(db_path: str = DB_PATH) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True).sort_values("id").reset_index(drop=True)
 
 
-def train() -> dict:
-    """Latih model RandomForest dari database telemetri dan kembalikan ringkasan evaluasi."""
-    dataset = build_dataset(DB_PATH)
+def train(network_name: str | None = None) -> dict:
+    """Latih model RandomForest untuk jaringan tertentu dan kembalikan ringkasan evaluasi."""
+    active_network = network_name or get_current_network_name()
+    model_path = get_model_path(active_network)
+    dataset = build_dataset(DB_PATH, active_network)
     if len(dataset) < 30:
-        msg = f"Data belum cukup untuk training ({len(dataset)} baris). Kumpulkan minimal 30 baris."
+        msg = (
+            f"Data untuk jaringan '{active_network}' belum cukup ({len(dataset)} baris). "
+            "Kumpulkan minimal 30 baris."
+        )
         print(msg)
-        return {"status": "insufficient_data", "message": msg, "total_samples": len(dataset)}
+        return {
+            "status": "insufficient_data",
+            "message": msg,
+            "network_name": active_network,
+            "total_samples": len(dataset),
+        }
 
     y = dataset["target_lag"]
     if y.nunique() < 2:
-        msg = "Label hanya memiliki 1 kelas (belum ada variasi kondisi normal dan rawan lag)."
+        msg = (
+            f"Data jaringan '{active_network}' baru memiliki 1 kelas "
+            "(belum ada variasi kondisi normal dan rawan lag)."
+        )
         print(msg)
-        return {"status": "single_class", "message": msg, "total_samples": len(dataset)}
+        return {
+            "status": "single_class",
+            "message": msg,
+            "network_name": active_network,
+            "total_samples": len(dataset),
+        }
 
     X = dataset[FEATURE_COLS]
 
@@ -105,6 +144,7 @@ def train() -> dict:
     normal_count = int((y == 0).sum())
     lag_count = int((y == 1).sum())
 
+    print(f"Jaringan              : {active_network}")
     print(f"Total sampel berlabel : {len(dataset)}")
     print(f"Distribusi label      : Normal={normal_count}, Rawan Lag={lag_count}")
     print("\nEvaluasi pada 20% data terbaru:")
@@ -118,13 +158,15 @@ def train() -> dict:
         random_state=42,
     )
     final_model.fit(X, y)
-    joblib.dump(final_model, MODEL_PATH)
-    print(f"Model disimpan ke {MODEL_PATH}.")
+    os.makedirs(os.path.dirname(model_path), exist_ok=True)
+    joblib.dump(final_model, model_path)
+    print(f"Model disimpan ke {model_path}.")
 
     lag_metrics = report_dict.get("Rawan Lag", {})
     return {
         "status": "trained",
-        "message": f"Model berhasil dilatih ulang dari {len(dataset)} sampel.",
+        "message": f"Model jaringan '{active_network}' berhasil dilatih dari {len(dataset)} sampel.",
+        "network_name": active_network,
         "trained_at": datetime.now().isoformat(),
         "total_samples": len(dataset),
         "normal_count": normal_count,
@@ -133,9 +175,12 @@ def train() -> dict:
         "accuracy": round(float(report_dict.get("accuracy", 0.0)), 4),
         "lag_precision": round(float(lag_metrics.get("precision", 0.0)), 4),
         "lag_recall": round(float(lag_metrics.get("recall", 0.0)), 4),
-        "model_path": MODEL_PATH,
+        "model_path": model_path,
     }
 
 
 if __name__ == "__main__":
-    train()
+    parser = argparse.ArgumentParser(description="Latih model prediksi lag per jaringan.")
+    parser.add_argument("--network", help="Nama profil jaringan (default: jaringan aktif).")
+    args = parser.parse_args()
+    train(args.network)

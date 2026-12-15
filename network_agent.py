@@ -7,6 +7,11 @@ import pandas as pd
 from ping3 import ping
 import joblib
 import os
+from network_profile import (
+    ensure_telemetry_schema,
+    get_current_network_name,
+    get_model_path,
+)
 
 TARGETS = {
     "cloudflare_dns": "1.1.1.1",
@@ -15,25 +20,10 @@ TARGETS = {
 PING_COUNT = 10          # Jumlah paket per siklus (ringan, < 2 KB)
 INTERVAL_SECONDS = 60    # Jalankan setiap 1 menit
 DB_PATH = "network_telemetry.db"
-MODEL_PATH = "isp_degradation_model.pkl"
 
 def init_db():
     conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS telemetry (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            timestamp TEXT,
-            hour INTEGER,
-            day_of_week INTEGER,
-            target TEXT,
-            avg_ping_ms REAL,
-            jitter_ms REAL,
-            packet_loss_pct REAL,
-            predicted_risk TEXT
-        )
-    """)
-    conn.commit()
+    ensure_telemetry_schema(conn)
     conn.close()
 
 def measure_network(host: str, count: int = 10):
@@ -68,15 +58,23 @@ def measure_network(host: str, count: int = 10):
 
     return avg_ping, jitter, packet_loss_pct
 
-def predict_degradation(conn, target: str, current_ping: float, current_jitter: float, current_loss: float, now: datetime):
-    # Lima sampel terakhir dipakai sebagai jendela rolling 5 menit.
+def predict_degradation(
+    conn,
+    target: str,
+    network_name: str,
+    current_ping: float,
+    current_jitter: float,
+    current_loss: float,
+    now: datetime,
+):
+    # Lima sampel terakhir pada jaringan yang sama dipakai sebagai jendela rolling 5 menit.
     query = """
         SELECT avg_ping_ms, jitter_ms, packet_loss_pct 
         FROM telemetry 
-        WHERE target = ? 
+        WHERE target = ? AND network_name = ?
         ORDER BY id DESC LIMIT 5
     """
-    df_recent = pd.read_sql_query(query, conn, params=(target,))
+    df_recent = pd.read_sql_query(query, conn, params=(target, network_name))
 
     if len(df_recent) > 0:
         rolling_ping_mean = df_recent["avg_ping_ms"].mean()
@@ -98,9 +96,11 @@ def predict_degradation(conn, target: str, current_ping: float, current_jitter: 
         "ping_trend": ping_trend
     }])
 
-    # Gunakan model ML jika sudah dilatih; jika belum, pakai aturan baseline.
-    if os.path.exists(MODEL_PATH):
-        model = joblib.load(MODEL_PATH)
+    model_path = get_model_path(network_name)
+
+    # Gunakan model ML khusus jaringan ini jika sudah dilatih; jika belum, pakai aturan baseline.
+    if os.path.exists(model_path):
+        model = joblib.load(model_path)
         prob_lag = model.predict_proba(features)[0][1]  # Probabilitas kelas 1 (Rawan Lag / Micro-Outage)
         if prob_lag >= 0.70:
             return f"HIGH RISK ({prob_lag:.0%})"
@@ -119,19 +119,23 @@ def run_agent():
 
     while True:
         now = datetime.now()
+        network_name = get_current_network_name()
         conn = sqlite3.connect(DB_PATH)
+        ensure_telemetry_schema(conn)
         cursor = conn.cursor()
 
         for name, ip in TARGETS.items():
             avg_ping, jitter, loss = measure_network(ip, PING_COUNT)
-            risk_status = predict_degradation(conn, name, avg_ping, jitter, loss, now)
+            risk_status = predict_degradation(
+                conn, name, network_name, avg_ping, jitter, loss, now
+            )
 
             cursor.execute("""
-                INSERT INTO telemetry (timestamp, hour, day_of_week, target, avg_ping_ms, jitter_ms, packet_loss_pct, predicted_risk)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """, (now.isoformat(), now.hour, now.weekday(), name, avg_ping, jitter, loss, risk_status))
+                INSERT INTO telemetry (timestamp, hour, day_of_week, target, network_name, avg_ping_ms, jitter_ms, packet_loss_pct, predicted_risk)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (now.isoformat(), now.hour, now.weekday(), name, network_name, avg_ping, jitter, loss, risk_status))
 
-            print(f"[{now.strftime('%H:%M:%S')}] {name:15} | Ping: {avg_ping:6.2f} ms | Jitter: {jitter:5.2f} ms | Loss: {loss:4.1f}% | Status: {risk_status}")
+            print(f"[{now.strftime('%H:%M:%S')}] [{network_name}] {name:15} | Ping: {avg_ping:6.2f} ms | Jitter: {jitter:5.2f} ms | Loss: {loss:4.1f}% | Status: {risk_status}")
 
         conn.commit()
         conn.close()
