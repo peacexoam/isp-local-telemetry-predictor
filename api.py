@@ -1,11 +1,11 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 import sqlite3
 import pandas as pd
+from traceroute_analyzer import run_traceroute
 
 app = FastAPI(title="ISP Local Telemetry & Predictor API")
 
-# Izinkan akses dari frontend React (Vite/Next.js)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -14,6 +14,10 @@ app.add_middleware(
 )
 
 DB_PATH = "network_telemetry.db"
+TARGETS = {
+    "cloudflare_dns": "1.1.1.1",
+    "sg_server": "103.28.54.1",
+}
 
 @app.get("/api/metrics")
 def get_metrics(target: str = "sg_server", limit: int = 60):
@@ -27,10 +31,23 @@ def get_metrics(target: str = "sg_server", limit: int = 60):
     df = pd.read_sql_query(query, conn, params=(target, limit))
     conn.close()
 
-    # Urutkan kembali dari yang terlama ke terbaru untuk grafik time-series
+    # Urutkan dari yang terlama ke terbaru untuk grafik time-series.
     df = df.iloc[::-1].reset_index(drop=True)
     return {
         "target": target,
         "latest": df.iloc[-1].to_dict() if not df.empty else None,
         "history": df.to_dict(orient="records")
+    }
+
+
+@app.get("/api/traceroute")
+def get_traceroute(target: str = "sg_server"):
+    host = TARGETS.get(target)
+    if not host:
+        raise HTTPException(status_code=400, detail="Target tidak valid.")
+
+    result = run_traceroute(host)
+    return {
+        "target": target,
+        **result,
     }

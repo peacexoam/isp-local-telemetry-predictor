@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { Activity, AlertTriangle, CheckCircle, RefreshCw, Wifi } from "lucide-react";
+import { Activity, AlertTriangle, CheckCircle, RefreshCw, Route, Wifi } from "lucide-react";
 import {
   LineChart,
   Line,
@@ -21,6 +21,27 @@ export default function App() {
   const [data, setData] = useState({ latest: null, history: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [traceData, setTraceData] = useState(null);
+  const [traceLoading, setTraceLoading] = useState(false);
+  const [traceError, setTraceError] = useState(null);
+
+  const runTraceroute = async () => {
+    setTraceLoading(true);
+    setTraceError(null);
+    try {
+      const res = await fetch(`http://127.0.0.1:8000/api/traceroute?target=${target}`);
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const json = await res.json();
+      setTraceData(json);
+    } catch (err) {
+      console.error("Gagal menjalankan traceroute:", err);
+      setTraceError("Gagal menjalankan analisis traceroute. Pastikan api.py berjalan dan target dapat dijangkau.");
+    } finally {
+      setTraceLoading(false);
+    }
+  };
 
   const fetchMetrics = useCallback(async () => {
     try {
@@ -95,6 +116,8 @@ export default function App() {
                   onClick={() => {
                     if (!isActive) {
                       setLoading(true);
+                      setTraceData(null);
+                      setTraceError(null);
                       setTarget(item.id);
                     }
                   }}
@@ -240,6 +263,140 @@ export default function App() {
               </section>
             </>
           )}
+
+          <section className="bg-slate-900 border border-slate-800 p-4 sm:p-5 rounded-xl space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold flex items-center gap-2 text-slate-200">
+                  <Route className="w-5 h-5 text-cyan-400 shrink-0" aria-hidden="true" />
+                  <span>Analisis Hop &amp; Titik Kemacetan (Traceroute)</span>
+                </h2>
+                <p className="text-sm text-slate-400 mt-1">
+                  Melacak apakah hambatan terjadi di Wi-Fi/router lokal, gateway ISP lokal, atau routing internasional.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={traceLoading}
+                aria-busy={traceLoading}
+                onClick={runTraceroute}
+                className="min-h-[44px] px-4 py-2 rounded-lg bg-cyan-400 text-slate-950 font-semibold text-sm inline-flex items-center justify-center gap-2 hover:bg-cyan-300 disabled:opacity-60 transition shrink-0"
+              >
+                <RefreshCw className={`w-4 h-4 ${traceLoading ? "animate-spin" : ""}`} aria-hidden="true" />
+                <span>{traceLoading ? "Melacak rute..." : "Jalankan Traceroute"}</span>
+              </button>
+            </div>
+
+            {traceLoading ? (
+              <div className="bg-slate-950/60 border border-slate-800 rounded-lg p-6 text-sm text-slate-300">
+                Melacak rute hop ke {activeTargetLabel}. Proses ini membutuhkan sekitar 5 sampai 15 detik.
+              </div>
+            ) : traceError ? (
+              <div
+                role="alert"
+                className="bg-rose-950/40 border border-rose-700 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+              >
+                <div className="flex items-start gap-2.5 text-sm text-rose-200">
+                  <AlertTriangle className="w-5 h-5 text-rose-300 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{traceError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={runTraceroute}
+                  className="min-h-[44px] px-4 py-2 rounded-lg bg-rose-200 text-slate-950 font-semibold text-sm shrink-0 hover:bg-white transition"
+                >
+                  Coba lagi
+                </button>
+              </div>
+            ) : !traceData ? (
+              <div className="bg-slate-950/60 border border-slate-800 rounded-lg p-6 text-sm text-slate-400">
+                Klik <span className="text-slate-200 font-medium">Jalankan Traceroute</span> untuk memeriksa latensi tiap router menuju {activeTargetLabel}.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div
+                  className={`border rounded-lg p-4 flex items-start gap-3 text-sm ${
+                    traceData.bottleneck.status === "bottleneck" || traceData.bottleneck.status === "error"
+                      ? "bg-rose-950/40 border-rose-700 text-rose-200"
+                      : traceData.bottleneck.status === "warning"
+                        ? "bg-amber-950/40 border-amber-700 text-amber-200"
+                        : "bg-emerald-950/30 border-emerald-800 text-emerald-200"
+                  }`}
+                >
+                  {traceData.bottleneck.status === "optimal" ? (
+                    <CheckCircle className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5" aria-hidden="true" />
+                  ) : (
+                    <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+                  )}
+                  <div>
+                    <p className="font-semibold">{traceData.bottleneck.summary}</p>
+                    <p className="text-xs opacity-85 mt-1">
+                      Target: {traceData.host} ({traceData.hops.length} hop tercatat)
+                    </p>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto border border-slate-800 rounded-lg">
+                  <table className="w-full text-left text-sm border-collapse">
+                    <thead className="bg-slate-950 text-slate-300 text-xs uppercase">
+                      <tr>
+                        <th className="py-3 px-3 font-semibold">Hop</th>
+                        <th className="py-3 px-3 font-semibold">Segmen</th>
+                        <th className="py-3 px-3 font-semibold">IP Router</th>
+                        <th className="py-3 px-3 font-semibold">Rata-rata RTT</th>
+                        <th className="py-3 px-3 font-semibold">Lonjakan</th>
+                        <th className="py-3 px-3 font-semibold">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800">
+                      {traceData.hops.map((hop) => {
+                        const isBottleneckHop = traceData.bottleneck.hop === hop.hop;
+                        const statusLabel =
+                          hop.status === "timeout"
+                            ? "Timeout (RTO)"
+                            : hop.status === "partial_loss"
+                              ? `Loss (${hop.timeouts}/3)`
+                              : isBottleneckHop
+                                ? "Titik Lonjakan"
+                                : "Normal";
+                        return (
+                          <tr
+                            key={hop.hop}
+                            className={isBottleneckHop ? "bg-rose-950/25" : "hover:bg-slate-800/40"}
+                          >
+                            <td className="py-2.5 px-3 font-semibold text-slate-200">#{hop.hop}</td>
+                            <td className="py-2.5 px-3 text-slate-200">{hop.segment}</td>
+                            <td className="py-2.5 px-3 font-mono text-xs text-slate-300">
+                              {hop.ip ?? "Tidak merespons"}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-200">
+                              {hop.avg_ms !== null ? `${hop.avg_ms} ms` : "-"}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-300">
+                              {hop.delta_ms !== null ? `+${hop.delta_ms} ms` : "-"}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <span
+                                className={
+                                  hop.status === "timeout" || isBottleneckHop
+                                    ? "text-rose-300 font-medium"
+                                    : hop.status === "partial_loss"
+                                      ? "text-amber-300 font-medium"
+                                      : "text-emerald-300"
+                                }
+                              >
+                                {statusLabel}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </section>
         </main>
       </div>
     </div>
