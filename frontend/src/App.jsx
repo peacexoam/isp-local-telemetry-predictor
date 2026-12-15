@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { Activity, AlertTriangle, CheckCircle, RefreshCw, Route, Wifi } from "lucide-react";
+import { Activity, AlertTriangle, CheckCircle, Cpu, RefreshCw, Route, Wifi } from "lucide-react";
 import {
   LineChart,
   Line,
@@ -24,6 +24,29 @@ export default function App() {
   const [traceData, setTraceData] = useState(null);
   const [traceLoading, setTraceLoading] = useState(false);
   const [traceError, setTraceError] = useState(null);
+  const [trainResult, setTrainResult] = useState(null);
+  const [trainLoading, setTrainLoading] = useState(false);
+  const [trainError, setTrainError] = useState(null);
+
+  const handleTrainModel = async () => {
+    setTrainLoading(true);
+    setTrainError(null);
+    try {
+      const res = await fetch("http://127.0.0.1:8000/api/train", {
+        method: "POST",
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.detail || `HTTP ${res.status}`);
+      }
+      setTrainResult(json);
+    } catch (err) {
+      console.error("Gagal melatih model:", err);
+      setTrainError(err.message || "Gagal menghubungi endpoint /api/train.");
+    } finally {
+      setTrainLoading(false);
+    }
+  };
 
   const runTraceroute = async () => {
     setTraceLoading(true);
@@ -393,6 +416,98 @@ export default function App() {
                       })}
                     </tbody>
                   </table>
+                </div>
+              </div>
+            )}
+          </section>
+
+          <section className="bg-slate-900 border border-slate-800 p-4 sm:p-5 rounded-xl space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold flex items-center gap-2 text-slate-200">
+                  <Cpu className="w-5 h-5 text-cyan-400 shrink-0" aria-hidden="true" />
+                  <span>Pelatihan Model Prediksi ML</span>
+                </h2>
+                <p className="text-sm text-slate-400 mt-1">
+                  Latih ulang model RandomForest menggunakan seluruh data terbaru di database telemetri.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={trainLoading}
+                aria-busy={trainLoading}
+                onClick={handleTrainModel}
+                className="min-h-[44px] px-4 py-2 rounded-lg bg-cyan-400 text-slate-950 font-semibold text-sm inline-flex items-center justify-center gap-2 hover:bg-cyan-300 disabled:opacity-60 transition shrink-0"
+              >
+                <RefreshCw className={`w-4 h-4 ${trainLoading ? "animate-spin" : ""}`} aria-hidden="true" />
+                <span>{trainLoading ? "Melatih model..." : "Latih Ulang Model"}</span>
+              </button>
+            </div>
+
+            {trainLoading ? (
+              <div className="bg-slate-950/60 border border-slate-800 rounded-lg p-6 text-sm text-slate-300">
+                Sedang melatih ulang model dari data telemetri terbaru...
+              </div>
+            ) : trainError ? (
+              <div
+                role="alert"
+                className="bg-rose-950/40 border border-rose-700 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+              >
+                <div className="flex items-start gap-2.5 text-sm text-rose-200">
+                  <AlertTriangle className="w-5 h-5 text-rose-300 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{trainError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleTrainModel}
+                  className="min-h-[44px] px-4 py-2 rounded-lg bg-rose-200 text-slate-950 font-semibold text-sm shrink-0 hover:bg-white transition"
+                >
+                  Coba lagi
+                </button>
+              </div>
+            ) : !trainResult ? (
+              <div className="bg-slate-950/60 border border-slate-800 rounded-lg p-6 text-sm text-slate-400">
+                Klik <span className="text-slate-200 font-medium">Latih Ulang Model</span> setelah data bertambah atau saat berpindah jaringan Wi-Fi agar prediksi menyesuaikan kondisi terbaru.
+              </div>
+            ) : (
+              <div className="bg-emerald-950/30 border border-emerald-800 rounded-lg p-4 space-y-3 text-sm">
+                <div className="flex items-start gap-2.5 text-emerald-200">
+                  <CheckCircle className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div>
+                    <p className="font-semibold">{trainResult.message}</p>
+                    <p className="text-xs text-emerald-300/80 mt-0.5">
+                      Selesai pada{" "}
+                      {new Date(trainResult.trained_at).toLocaleTimeString("id-ID", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        second: "2-digit",
+                      })}
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                  <div className="bg-slate-950/60 border border-slate-800 rounded-md p-3">
+                    <span className="text-xs text-slate-400 block">Total Sampel</span>
+                    <span className="font-semibold text-slate-100">{trainResult.total_samples}</span>
+                  </div>
+                  <div className="bg-slate-950/60 border border-slate-800 rounded-md p-3">
+                    <span className="text-xs text-slate-400 block">Normal / Rawan Lag</span>
+                    <span className="font-semibold text-slate-100">
+                      {trainResult.normal_count} / {trainResult.lag_count}
+                    </span>
+                  </div>
+                  <div className="bg-slate-950/60 border border-slate-800 rounded-md p-3">
+                    <span className="text-xs text-slate-400 block">Akurasi Uji</span>
+                    <span className="font-semibold text-slate-100">
+                      {(trainResult.accuracy * 100).toFixed(1)}%
+                    </span>
+                  </div>
+                  <div className="bg-slate-950/60 border border-slate-800 rounded-md p-3">
+                    <span className="text-xs text-slate-400 block">Recall Rawan Lag</span>
+                    <span className="font-semibold text-slate-100">
+                      {(trainResult.lag_recall * 100).toFixed(1)}%
+                    </span>
+                  </div>
                 </div>
               </div>
             )}

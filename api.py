@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 import sqlite3
 import pandas as pd
 from traceroute_analyzer import run_traceroute
+from train_model import train as train_ml_model
 
 app = FastAPI(title="ISP Local Telemetry & Predictor API")
 
@@ -51,3 +52,11 @@ def get_traceroute(target: str = "sg_server"):
         "target": target,
         **result,
     }
+
+
+@app.post("/api/train")
+def trigger_training():
+    result = train_ml_model()
+    if result.get("status") != "trained":
+        raise HTTPException(status_code=400, detail=result.get("message", "Training gagal."))
+    return result

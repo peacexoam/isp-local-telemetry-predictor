@@ -1,3 +1,4 @@
+from datetime import datetime
 import sqlite3
 import joblib
 import pandas as pd
@@ -64,16 +65,19 @@ def build_dataset(db_path: str = DB_PATH) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True).sort_values("id").reset_index(drop=True)
 
 
-def train():
+def train() -> dict:
+    """Latih model RandomForest dari database telemetri dan kembalikan ringkasan evaluasi."""
     dataset = build_dataset(DB_PATH)
     if len(dataset) < 30:
-        print(f"Data belum cukup untuk training ({len(dataset)} baris). Kumpulkan minimal 30 baris.")
-        return
+        msg = f"Data belum cukup untuk training ({len(dataset)} baris). Kumpulkan minimal 30 baris."
+        print(msg)
+        return {"status": "insufficient_data", "message": msg, "total_samples": len(dataset)}
 
     y = dataset["target_lag"]
     if y.nunique() < 2:
-        print("Label hanya memiliki 1 kelas (belum ada variasi kondisi normal dan rawan lag).")
-        return
+        msg = "Label hanya memiliki 1 kelas (belum ada variasi kondisi normal dan rawan lag)."
+        print(msg)
+        return {"status": "single_class", "message": msg, "total_samples": len(dataset)}
 
     X = dataset[FEATURE_COLS]
 
@@ -91,10 +95,20 @@ def train():
     eval_model.fit(X_train, y_train)
     y_pred = eval_model.predict(X_test)
 
+    report_text = classification_report(
+        y_test, y_pred, target_names=["Normal", "Rawan Lag"], zero_division=0
+    )
+    report_dict = classification_report(
+        y_test, y_pred, target_names=["Normal", "Rawan Lag"], output_dict=True, zero_division=0
+    )
+
+    normal_count = int((y == 0).sum())
+    lag_count = int((y == 1).sum())
+
     print(f"Total sampel berlabel : {len(dataset)}")
-    print(f"Distribusi label      : Normal={int((y == 0).sum())}, Rawan Lag={int((y == 1).sum())}")
+    print(f"Distribusi label      : Normal={normal_count}, Rawan Lag={lag_count}")
     print("\nEvaluasi pada 20% data terbaru:")
-    print(classification_report(y_test, y_pred, target_names=["Normal", "Rawan Lag"], zero_division=0))
+    print(report_text)
 
     # Latih ulang pada seluruh dataset sebelum menyimpan model produksi.
     final_model = RandomForestClassifier(
@@ -106,6 +120,21 @@ def train():
     final_model.fit(X, y)
     joblib.dump(final_model, MODEL_PATH)
     print(f"Model disimpan ke {MODEL_PATH}.")
+
+    lag_metrics = report_dict.get("Rawan Lag", {})
+    return {
+        "status": "trained",
+        "message": f"Model berhasil dilatih ulang dari {len(dataset)} sampel.",
+        "trained_at": datetime.now().isoformat(),
+        "total_samples": len(dataset),
+        "normal_count": normal_count,
+        "lag_count": lag_count,
+        "test_samples": len(y_test),
+        "accuracy": round(float(report_dict.get("accuracy", 0.0)), 4),
+        "lag_precision": round(float(lag_metrics.get("precision", 0.0)), 4),
+        "lag_recall": round(float(lag_metrics.get("recall", 0.0)), 4),
+        "model_path": MODEL_PATH,
+    }
 
 
 if __name__ == "__main__":
