@@ -8,7 +8,6 @@ from ping3 import ping
 import joblib
 import os
 
-# --- KONFIGURASI ---
 TARGETS = {
     "cloudflare_dns": "1.1.1.1",
     "sg_server": "103.28.54.1",  # Contoh IP node Singapura (bisa diganti IP server game/cloud)
@@ -18,7 +17,6 @@ INTERVAL_SECONDS = 60    # Jalankan setiap 1 menit
 DB_PATH = "network_telemetry.db"
 MODEL_PATH = "isp_degradation_model.pkl"
 
-# 1. Inisialisasi Database SQLite
 def init_db():
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
@@ -38,7 +36,6 @@ def init_db():
     conn.commit()
     conn.close()
 
-# 2. Fungsi Pengukur Metrik Jaringan (Lightweight Probing)
 def measure_network(host: str, count: int = 10):
     latencies = []
     lost = 0
@@ -71,9 +68,8 @@ def measure_network(host: str, count: int = 10):
 
     return avg_ping, jitter, packet_loss_pct
 
-# 3. Fungsi Ekstraksi Fitur Rolling & Inferensi Model ML
 def predict_degradation(conn, target: str, current_ping: float, current_jitter: float, current_loss: float, now: datetime):
-    # Ambil 5 data terakhir (5 menit terakhir) untuk fitur time-series (rolling window)
+    # Lima sampel terakhir dipakai sebagai jendela rolling 5 menit.
     query = """
         SELECT avg_ping_ms, jitter_ms, packet_loss_pct 
         FROM telemetry 
@@ -82,7 +78,6 @@ def predict_degradation(conn, target: str, current_ping: float, current_jitter: 
     """
     df_recent = pd.read_sql_query(query, conn, params=(target,))
 
-    # Hitung fitur rolling (tren perubahan dalam 5 menit terakhir)
     if len(df_recent) > 0:
         rolling_ping_mean = df_recent["avg_ping_ms"].mean()
         rolling_jitter_max = max(df_recent["jitter_ms"].max(), current_jitter)
@@ -92,7 +87,6 @@ def predict_degradation(conn, target: str, current_ping: float, current_jitter: 
         rolling_jitter_max = current_jitter
         ping_trend = 0.0
 
-    # Susun vektor fitur untuk model ML
     features = pd.DataFrame([{
         "hour": now.hour,
         "day_of_week": now.weekday(),
@@ -104,7 +98,7 @@ def predict_degradation(conn, target: str, current_ping: float, current_jitter: 
         "ping_trend": ping_trend
     }])
 
-    # Jika model terlatih sudah ada, gunakan model ML; jika belum (fase pengumpulan data awal), gunakan heuristik baseline
+    # Gunakan model ML jika sudah dilatih; jika belum, pakai aturan baseline.
     if os.path.exists(MODEL_PATH):
         model = joblib.load(MODEL_PATH)
         prob_lag = model.predict_proba(features)[0][1]  # Probabilitas kelas 1 (Rawan Lag / Micro-Outage)
@@ -115,12 +109,10 @@ def predict_degradation(conn, target: str, current_ping: float, current_jitter: 
         else:
             return f"OPTIMAL ({prob_lag:.0%})"
     else:
-        # Fase Cold-Start (saat mengumpulkan dataset pertama kali)
         if current_loss > 2.0 or current_jitter > 25.0 or ping_trend > 30.0:
             return "RAWAN LAG (Rule-Baseline)"
         return "OPTIMAL (Collecting Data)"
 
-# 4. Loop Utama Real-Time
 def run_agent():
     init_db()
     print(f"[{datetime.now().strftime('%H:%M:%S')}] Agen Monitoring Jaringan aktif. Menyimpan ke {DB_PATH}...")
