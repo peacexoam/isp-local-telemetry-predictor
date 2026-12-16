@@ -12,7 +12,8 @@ from network_profile import (
     get_current_network_name,
     get_model_path,
 )
-from notifier import DiscordNotifier
+from notifier import DiscordNotifier, is_high_risk
+from traceroute_analyzer import run_traceroute
 
 TARGETS = {
     "cloudflare_dns": "1.1.1.1",
@@ -137,8 +138,41 @@ def run_agent():
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (now.isoformat(), now.hour, now.weekday(), name, network_name, avg_ping, jitter, loss, risk_status))
 
+            bottleneck_source = None
+            if is_high_risk(risk_status) or jitter > 25.0 or loss > 2.0:
+                try:
+                    trace_result = run_traceroute(ip, max_hops=12, timeout_ms=500)
+                    bottleneck_source = trace_result.get("source_classification")
+                    if bottleneck_source:
+                        cursor.execute(
+                            """
+                            INSERT INTO bottleneck_events (timestamp, network_name, target, category, detail)
+                            VALUES (?, ?, ?, ?, ?)
+                            """,
+                            (
+                                now.isoformat(),
+                                network_name,
+                                name,
+                                bottleneck_source["category"],
+                                bottleneck_source["detail"],
+                            ),
+                        )
+                        print(
+                            f"           -> Titik Macet: {bottleneck_source['category']} | {bottleneck_source['detail']}"
+                        )
+                except Exception as err:
+                    print(f"           -> Gagal traceroute otomatis: {err}")
+
             print(f"[{now.strftime('%H:%M:%S')}] [{network_name}] {name:15} | Ping: {avg_ping:6.2f} ms | Jitter: {jitter:5.2f} ms | Loss: {loss:4.1f}% | Status: {risk_status}")
-            notifier.notify_if_needed(network_name, name, avg_ping, jitter, loss, risk_status)
+            notifier.notify_if_needed(
+                network_name,
+                name,
+                avg_ping,
+                jitter,
+                loss,
+                risk_status,
+                bottleneck_source=bottleneck_source,
+            )
 
         conn.commit()
         conn.close()

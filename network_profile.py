@@ -89,4 +89,15 @@ def ensure_telemetry_schema(conn: sqlite3.Connection) -> None:
         "UPDATE telemetry SET network_name = ? WHERE network_name IS NULL OR network_name = ''",
         (LEGACY_NETWORK_NAME,),
     )
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS bottleneck_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp TEXT,
+            network_name TEXT,
+            target TEXT,
+            category TEXT,
+            detail TEXT
+        )
+    """)
     conn.commit()

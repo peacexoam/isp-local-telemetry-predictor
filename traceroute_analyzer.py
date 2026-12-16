@@ -136,10 +136,53 @@ def _summarize_bottleneck(hops: list[dict]) -> dict:
     }
 
 
-def run_traceroute(host: str, max_hops: int = 18) -> dict:
+def classify_bottleneck_source(hops: list[dict]) -> dict:
+    """Klasifikasikan sumber gangguan otomatis ke Local Wi-Fi, ISP Core, atau International."""
+    if not hops:
+        return {
+            "category": "Tidak Diketahui",
+            "detail": "Tidak ada respons hop dari traceroute ringan.",
+        }
+
+    hop1 = hops[0]
+    if hop1["status"] == "timeout" or hop1["timeouts"] > 0 or (hop1["avg_ms"] is not None and hop1["avg_ms"] >= 20.0):
+        rtt_info = f"{hop1['avg_ms']} ms" if hop1["avg_ms"] is not None else "timeout"
+        return {
+            "category": "Local Wi-Fi / Router",
+            "detail": f"Hop #1 ({hop1['ip'] or 'gateway'}) terganggu ({rtt_info}, loss {hop1['timeouts']}/3).",
+        }
+
+    isp_hops = [h for h in hops if 2 <= h["hop"] <= 5]
+    for h in isp_hops:
+        if h["timeouts"] > 0 and h["status"] == "partial_loss":
+            return {
+                "category": "ISP Core / Gateway Lokal",
+                "detail": f"Hop #1 aman ({hop1['avg_ms']} ms), packet loss mulai di Hop #{h['hop']} ({h['ip']}).",
+            }
+        if h["delta_ms"] is not None and h["delta_ms"] >= 15.0:
+            return {
+                "category": "ISP Core / Gateway Lokal",
+                "detail": f"Hop #1 aman ({hop1['avg_ms']} ms), lonjakan +{h['delta_ms']} ms di Hop #{h['hop']} ({h['ip']}).",
+            }
+
+    intl_hops = [h for h in hops if h["hop"] > 5]
+    for h in intl_hops:
+        if (h["delta_ms"] is not None and h["delta_ms"] >= 15.0) or h["status"] == "partial_loss":
+            return {
+                "category": "International Routing / Submarine Cable",
+                "detail": f"Jalur lokal/ISP aman, hambatan muncul di Hop #{h['hop']} ({h['ip'] or 'rute internasional'}).",
+            }
+
+    return {
+        "category": "Stabil / Tidak Terlokalisasi",
+        "detail": "Hop awal sampai rute keluar tidak menunjukkan kemacetan signifikan.",
+    }
+
+
+def run_traceroute(host: str, max_hops: int = 18, timeout_ms: int = 800) -> dict:
     """Jalankan traceroute tanpa DNS lookup dan analisis titik kemacetan tiap hop."""
     if os.name == "nt":
-        cmd = ["tracert", "-d", "-h", str(max_hops), "-w", "800", host]
+        cmd = ["tracert", "-d", "-h", str(max_hops), "-w", str(timeout_ms), host]
     else:
         cmd = ["traceroute", "-n", "-m", str(max_hops), "-w", "1", host]
 
@@ -175,5 +218,6 @@ def run_traceroute(host: str, max_hops: int = 18) -> dict:
         "host": host,
         "timestamp": datetime.now().isoformat(),
         "bottleneck": _summarize_bottleneck(hops),
+        "source_classification": classify_bottleneck_source(hops),
         "hops": hops,
     }

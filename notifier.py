@@ -63,6 +63,7 @@ class DiscordNotifier:
         jitter: float,
         loss: float,
         risk_status: str,
+        bottleneck_source: dict | None = None,
     ) -> bool:
         if not self.webhook_url:
             return False
@@ -75,10 +76,17 @@ class DiscordNotifier:
         if high_risk:
             cooldown_elapsed = (now_ts - prev["last_sent"]) >= self.cooldown_seconds
             if not prev["in_alert"] or cooldown_elapsed:
+                source_line = ""
+                if bottleneck_source:
+                    source_line = (
+                        f"\nSumber Gangguan: **{bottleneck_source.get('category')}**\n"
+                        f"Detail: {bottleneck_source.get('detail')}"
+                    )
                 msg = (
                     f"**[ALERT JARINGAN] {risk_status}**\n"
                     f"Jaringan: `{network_name}` | Target: `{target}`\n"
                     f"Ping: `{avg_ping:.2f} ms` | Jitter: `{jitter:.2f} ms` | Packet Loss: `{loss:.1f}%`"
+                    f"{source_line}"
                 )
                 sent = send_discord_webhook(self.webhook_url, msg)
                 if sent:

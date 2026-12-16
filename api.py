@@ -56,6 +56,15 @@ def get_metrics(target: str = "sg_server", limit: int = 60, network: str | None 
             ORDER BY id DESC LIMIT ?
         """
         df = pd.read_sql_query(query, conn, params=(target, limit))
+        bottleneck_row = conn.execute(
+            """
+            SELECT timestamp, network_name, category, detail
+            FROM bottleneck_events
+            WHERE target = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (target,),
+        ).fetchone()
     else:
         query = """
             SELECT timestamp, avg_ping_ms, jitter_ms, packet_loss_pct, predicted_risk, network_name
@@ -64,7 +73,25 @@ def get_metrics(target: str = "sg_server", limit: int = 60, network: str | None 
             ORDER BY id DESC LIMIT ?
         """
         df = pd.read_sql_query(query, conn, params=(target, selected_network, limit))
+        bottleneck_row = conn.execute(
+            """
+            SELECT timestamp, network_name, category, detail
+            FROM bottleneck_events
+            WHERE target = ? AND network_name = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (target, selected_network),
+        ).fetchone()
     conn.close()
+
+    latest_bottleneck = None
+    if bottleneck_row:
+        latest_bottleneck = {
+            "timestamp": bottleneck_row[0],
+            "network_name": bottleneck_row[1],
+            "category": bottleneck_row[2],
+            "detail": bottleneck_row[3],
+        }
 
     # Urutkan dari yang terlama ke terbaru untuk grafik time-series.
     df = df.iloc[::-1].reset_index(drop=True)
@@ -72,6 +99,7 @@ def get_metrics(target: str = "sg_server", limit: int = 60, network: str | None 
         "target": target,
         "network_name": selected_network,
         "latest": df.iloc[-1].to_dict() if not df.empty else None,
+        "latest_bottleneck": latest_bottleneck,
         "history": df.to_dict(orient="records")
     }
 

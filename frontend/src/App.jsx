@@ -21,7 +21,7 @@ export default function App() {
   const [networks, setNetworks] = useState([]);
   const [activeNetwork, setActiveNetwork] = useState("");
   const [selectedNetwork, setSelectedNetwork] = useState("active");
-  const [data, setData] = useState({ latest: null, history: [] });
+  const [data, setData] = useState({ latest: null, latestBottleneck: null, history: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [traceData, setTraceData] = useState(null);
@@ -99,7 +99,11 @@ export default function App() {
           minute: "2-digit",
         }),
       }));
-      setData({ latest: json.latest, history: formattedHistory });
+      setData({
+        latest: json.latest,
+        latestBottleneck: json.latest_bottleneck || null,
+        history: formattedHistory,
+      });
       if (json.network_name && selectedNetwork === "active") {
         setActiveNetwork(json.network_name);
       }
@@ -367,6 +371,23 @@ export default function App() {
               </button>
             </div>
 
+            {data.latestBottleneck && (
+              <div className="bg-amber-950/30 border border-amber-800 rounded-lg p-3.5 text-sm text-amber-200 flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <p className="font-semibold">
+                    Diagnosis otomatis terakhir (
+                    {new Date(data.latestBottleneck.timestamp).toLocaleTimeString("id-ID", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                    ): {data.latestBottleneck.category}
+                  </p>
+                  <p className="text-xs text-amber-200/85 mt-0.5">{data.latestBottleneck.detail}</p>
+                </div>
+              </div>
+            )}
+
             {traceLoading ? (
               <div className="bg-slate-950/60 border border-slate-800 rounded-lg p-6 text-sm text-slate-300">
                 Melacak rute hop ke {activeTargetLabel}. Proses ini membutuhkan sekitar 5 sampai 15 detik.
@@ -410,6 +431,11 @@ export default function App() {
                   )}
                   <div>
                     <p className="font-semibold">{traceData.bottleneck.summary}</p>
+                    {traceData.source_classification && (
+                      <p className="text-xs mt-1 font-medium">
+                        Kategori sumber: {traceData.source_classification.category} ({traceData.source_classification.detail})
+                      </p>
+                    )}
                     <p className="text-xs opacity-85 mt-1">
                       Target: {traceData.host} ({traceData.hops.length} hop tercatat)
                     </p>
