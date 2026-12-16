@@ -12,6 +12,7 @@ from network_profile import (
     get_current_network_name,
     get_model_path,
 )
+from notifier import DiscordNotifier
 
 TARGETS = {
     "cloudflare_dns": "1.1.1.1",
@@ -115,6 +116,7 @@ def predict_degradation(
 
 def run_agent():
     init_db()
+    notifier = DiscordNotifier()
     print(f"[{datetime.now().strftime('%H:%M:%S')}] Agen Monitoring Jaringan aktif. Menyimpan ke {DB_PATH}...")
 
     while True:
@@ -136,6 +138,7 @@ def run_agent():
             """, (now.isoformat(), now.hour, now.weekday(), name, network_name, avg_ping, jitter, loss, risk_status))
 
             print(f"[{now.strftime('%H:%M:%S')}] [{network_name}] {name:15} | Ping: {avg_ping:6.2f} ms | Jitter: {jitter:5.2f} ms | Loss: {loss:4.1f}% | Status: {risk_status}")
+            notifier.notify_if_needed(network_name, name, avg_ping, jitter, loss, risk_status)
 
         conn.commit()
         conn.close()
