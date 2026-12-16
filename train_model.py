@@ -135,10 +135,19 @@ def train(network_name: str | None = None) -> dict:
     y_pred = eval_model.predict(X_test)
 
     report_text = classification_report(
-        y_test, y_pred, target_names=["Normal", "Rawan Lag"], zero_division=0
+        y_test,
+        y_pred,
+        labels=[0, 1],
+        target_names=["Normal", "Rawan Lag"],
+        zero_division=0,
     )
     report_dict = classification_report(
-        y_test, y_pred, target_names=["Normal", "Rawan Lag"], output_dict=True, zero_division=0
+        y_test,
+        y_pred,
+        labels=[0, 1],
+        target_names=["Normal", "Rawan Lag"],
+        output_dict=True,
+        zero_division=0,
     )
 
     normal_count = int((y == 0).sum())
